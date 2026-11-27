@@ -134,6 +134,10 @@ class RawDevice:
                 err = e
         raise err  # type: ignore[misc]
 
+    def cancel_pending(self) -> None:
+        """取消本盘句柄上所有未完成的 IO（用于读卡死时的超时中止）。"""
+        kernel32.CancelIoEx(self.handle, None)
+
     def close(self) -> None:
         if getattr(self, "handle", None):
             kernel32.CloseHandle(self.handle)

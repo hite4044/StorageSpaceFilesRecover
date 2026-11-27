@@ -242,7 +242,7 @@ class MainWindow(QMainWindow):
             f"记录 {st.total_records} | 文件 {st.files} 目录 {st.dirs} | "
             f"已删除 {st.deleted_files} 个 / {fmt_size(st.deleted_bytes)} | "
             f"孤儿 {st.orphans}")
-        self.error_records = list(self.engine._err_seq_records) if hasattr(self.engine, "_err_seq_records") else []
+        self.error_records = list(self.engine.err_seq_records) if hasattr(self.engine, "_err_seq_records") else []
 
     # ------------------------------------------------ 页3：选择/参数
 
@@ -307,7 +307,7 @@ class MainWindow(QMainWindow):
             self.lbl_est.setText(f"已中止: {res.get('reason', '')}")
         self.lbl_est.setText(f"导出完成: 成功 {res.get('ok', 0)}, 失败 {res.get('fail', 0)}")
         # 从 engine 收集全部错误记录（engine.error_sink 由 MainWindow 提供）
-        self.error_records = list(self.engine._collected_errors)
+        self.error_records = list(self.engine.collected_errors)
         self.error_widget.set_records(self.error_records)
         self.btn_csv.setEnabled(True)
         self.btn_next.setEnabled(True)

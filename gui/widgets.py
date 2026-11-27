@@ -111,18 +111,6 @@ class FileTreeWidget(QTreeWidget):
         """返回勾选的文件 FileEntry 列表（勾选目录 = 其下全部已删文件）。"""
         out = []
 
-        def walk(item):
-            kind, payload = item.data(0, Qt.ItemDataRole.UserRole) or (None, None)
-            cs = item.checkState(0)
-            if kind == "file" and payload is not None:
-                if cs == Qt.CheckState.Checked:
-                    out.append(payload)
-            elif kind == "dir" and cs == Qt.CheckState.Checked:
-                self._collect_deleted_under(item, out)
-                return
-            for i in range(item.childCount()):
-                walk(item.child(i))
-
         def _collect_deleted_under(item, out):
             for i in range(item.childCount()):
                 ch = item.child(i)
@@ -131,6 +119,18 @@ class FileTreeWidget(QTreeWidget):
                     out.append(payload)
                 else:
                     _collect_deleted_under(ch, out)
+
+        def walk(item):
+            kind, payload = item.data(0, Qt.ItemDataRole.UserRole) or (None, None)
+            cs = item.checkState(0)
+            if kind == "file" and payload is not None:
+                if cs == Qt.CheckState.Checked:
+                    out.append(payload)
+            elif kind == "dir" and cs == Qt.CheckState.Checked:
+                _collect_deleted_under(item, out)
+                return
+            for i in range(item.childCount()):
+                walk(item.child(i))
 
         root = self.invisibleRootItem()
         for i in range(root.childCount()):

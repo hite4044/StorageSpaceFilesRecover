@@ -1,0 +1,296 @@
+    magic_index = defaultdict(list)
+    for s, mag in slab_mag.items():
+        for rin in np.nonzero(mag)[0]:
+            magic_index[(int(rin), int(mag[rin]))].append(s)
+
+    session = Session(SESSION, new=new)
+    control = Control()
+    total = len(deleted)
+    t0 = time.time()
+
+    DEST.mkdir(parents=True, exist_ok=True)
+    print(f"\n== Phase 1: 头交叉引用（{total} 个删除文件）==")
+    print("   文件头块所在 slab 的列 = dcols(rin_h)[0] = (5-rin_h)%5（文件自身决定）")
+
+    # 头交叉引用：组 → {列: slab}，组 → E
+    group_col = defaultdict(dict)
+    group_E = {}
+    group_files = defaultdict(list)
+    no_magic = no_head = xref = 0
+    conflicts = []
+    for fi, e in enumerate(deleted):
+        if fi % 50 == 0:
+            print(f"  [头xref {fi}/{total}] 有头引用组 {len(group_col)}", flush=True)
+        ext = e.name.rsplit(".", 1)[-1].lower() if "." in e.name else ""
+        flag = EXT_MAGIC.get(ext)
+        if flag is None:
+            no_magic += 1
+            continue
+        voff_h = vol_base + e.runs[0].lcn * MB
+        E_h = (voff_h // GB) * GVB
+        rin_h = (voff_h % GB) // MB
+        col_h = data_cols(rin_h)[0]          # = (5 - rin_h) % 5
+        cands = magic_index.get((rin_h, flag), [])
+        if not cands:
+            no_head += 1
+            continue
+        for s in cands:
+            for gi in slab2groups.get(s, []):
+                prev = group_col[gi].get(col_h)
+                if prev is None:
+                    group_col[gi][col_h] = s
+                    if gi in group_E and group_E[gi] != E_h:
+                        conflicts.append(dict(gi=gi, E1=group_E[gi], E2=E_h))
+                    group_E.setdefault(gi, E_h)
+                    group_files[gi].append(e)
+                    xref += 1
+                elif prev == s:
+                    group_files[gi].append(e)
+                else:
+                    conflicts.append(dict(gi=gi, col=col_h, s1=str(prev), s2=str(s)))
+
+    full_groups = {gi: m for gi, m in group_col.items()
+                   if len(m) == NCOLS and all(isinstance(k, int) for k in m)}
+    print(f"\n头引用: {xref} 次  有头组 {len(group_col)}  完整列映射组 {len(full_groups)}  "
+          f"无魔数 {no_magic}  头未找到 {no_head}  冲突 {len(conflicts)}")
+    if conflicts:
+        print(f"  冲突样例: {conflicts[:3]}")
+    E_of_full = {gi: group_E[gi] for gi in full_groups}
+    print(f"完整组的 E 分布: {sorted(set(E_of_full.values()))}")
+
+    # Phase 2: E → 组 映射
+    e2group = {}
+    e_conflict = defaultdict(list)
+    for gi, E in E_of_full.items():
+        if E in e2group and e2group[E] != gi:
+            e_conflict[E].append(gi)
+        e2group[E] = gi
+    for E, gis in e_conflict.items():
+        print(f"  !! E={E} 多组冲突: {gis}")
+    print(f"E→组 映射: {len(e2group)} 个 E")
+
+    # Phase 3: 提取
+    print(f"\n== Phase 3: 提取（共 {total} 个文件；会话已有 {len(session.data.get('done', {}))}）==")
+    print("== 控制：点击本窗口后 p=暂停/继续  q=保存退出  s=状态 ==\n")
+
+    extracted = skipped = failed = no_magic = 0
+    processed = 0
+    bind_report = []
+
+    def extract_via_group(e, gi, col2slab, dest):
+        """按组的列映射流式提取文件。返回 (written, aborted)。"""
+        written = 0
+        run_acc = 0
+        aborted = False
+        with open(dest, "wb") as fh:
+            fh.truncate(e.size)
+            for r in e.runs:
+                if r.lcn < 0:
+                    run_acc += r.clusters
+                    continue
+                for c in range(r.clusters):
+                    i = run_acc + c
+                    voff = vol_base + (r.lcn + c) * MB
+                    g = (voff // GB) * GVB
+                    if g != group_E.get(gi):
+                        run_acc += r.clusters - c
+                        aborted = True
+                        break
+                    rin = (voff % GB) // MB
+                    for jc in range(4):
+                        control.apply(keyboard_cmds(), f"提取 {e.name[:30]}")
+                        while control.pause and not control.quit:
+                            control.apply(keyboard_cmds(), "暂停中")
+                            time.sleep(0.2)
+                        if control.quit:
+                            aborted = True
+                            break
+                        foff = i * MB + jc * CHUNK
+                        if foff >= e.size:
+                            break
+                        col = data_cols(rin)[jc]
+                        nn = min(CHUNK, e.size - foff)
+                        k = col2slab.get(col)
+                        if k is None:
+                            acc = None
+                            for ci in range(NCOLS):
+                                if ci == col:
+                                    continue
+                                kk = col2slab.get(ci)
+                                if kk is None:
+                                    acc = None
+                                    break
+                                ch = chunk_of(kk, rin)
+                                if len(ch) < CHUNK or not any(ch):
+                                    acc = None
+                                    break
+                                a = np.frombuffer(ch, dtype=np.uint64)
+                                acc = a if acc is None else acc ^ a
+                            if acc is None:
+                                continue
+                            data = acc.tobytes()[:nn]
+                        else:
+                            data = chunk_of(k, rin)[:nn]
+                            if len(data) < nn or not any(data):
+                                continue
+                        fh.seek(foff)
+                        fh.write(data)
+                        written += nn
+                    if aborted:
+                        break
+                if aborted:
+                    break
+                run_acc += r.clusters
+        return written, aborted
+
+    for fi, e in enumerate(deleted):
+        processed += 1
+        control.apply(keyboard_cmds(), "文件间隙")
+        if control.quit:
+            print("[退出] 保存会话…")
+            break
+        while control.pause and not control.quit:
+            control.apply(keyboard_cmds(), "暂停中")
+            time.sleep(0.2)
+        if control.quit:
+            print("[退出] 保存会话…")
+            break
+        if control.status_req:
+            control.status_req = False
+            print(f"  [状态] 进度 {processed}/{total}  已提取 {extracted}  "
+                  f"无魔数 {no_magic}  无绑定组 {failed}  用时 {time.time() - t0:.0f}s")
+        ext = e.name.rsplit(".", 1)[-1].lower() if "." in e.name else ""
+        if EXT_MAGIC.get(ext) is None:
+            no_magic += 1
+            continue
+        if session.is_done(e.mft_ref):
+            skipped += 1
+            continue
+        # 文件的 E 集合
+        e_eset = set()
+        run_acc = 0
+        for r in e.runs:
+            if r.lcn < 0:
+                run_acc += r.clusters
+                continue
+            for c in range(r.clusters):
+                voff = vol_base + (r.lcn + c) * MB
+                e_eset.add((voff // GB) * GVB)
+            run_acc += r.clusters
+        # 该文件可用的完整组
+        gmap = {}
+        for gi in full_groups:
+            E = group_E[gi]
+            if E in e_eset and E not in gmap:
+                gmap[E] = gi
+        if not gmap:
+            failed += 1
+            bind_report.append(dict(ref=e.mft_ref, name=e.name, status="无完整组",
+                                    E=sorted(e_eset)))
+            continue
+        extracted_this = 0
+        rel = e.path.replace("\\", "_").replace(":", "")
+        dest = DEST / f"{e.mft_ref}_{rel}"[:170]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
+        aborted = False
+        try:
+            with open(dest, "wb") as fh:
+                fh.truncate(e.size)
+                for r in e.runs:
+                    if r.lcn < 0:
+                        run_acc += r.clusters
+                        continue
+                    for c in range(r.clusters):
+                        i = run_acc + c
+                        voff = vol_base + (r.lcn + c) * MB
+                        g = (voff // GB) * GVB
+                        gi = gmap.get(g)
+                        if gi is None:
+                            run_acc += r.clusters - c
+                            aborted = True
+                            break
+                        col2slab = {int(k): s for k, s in full_groups[gi].items()}
+                        rin = (voff % GB) // MB
+                        for jc in range(4):
+                            control.apply(keyboard_cmds(), f"提取 {e.name[:30]}")
+                            while control.pause and not control.quit:
+                                control.apply(keyboard_cmds(), "暂停中")
+                                time.sleep(0.2)
+                            if control.quit:
+                                aborted = True
+                                break
+                            foff = i * MB + jc * CHUNK
+                            if foff >= e.size:
+                                break
+                            col = data_cols(rin)[jc]
+                            nn = min(CHUNK, e.size - foff)
+                            k = col2slab.get(col)
+                            if k is None:
+                                acc = None
+                                for ci in range(NCOLS):
+                                    if ci == col:
+                                        continue
+                                    kk = col2slab.get(ci)
+                                    if kk is None:
+                                        acc = None
+                                        break
+                                    ch = chunk_of(kk, rin)
+                                    if len(ch) < CHUNK or not any(ch):
+                                        acc = None
+                                        break
+                                    a = np.frombuffer(ch, dtype=np.uint64)
+                                    acc = a if acc is None else acc ^ a
+                                if acc is None:
+                                    continue
+                                data = acc.tobytes()[:nn]
+                            else:
+                                data = chunk_of(k, rin)[:nn]
+                                if len(data) < nn or not any(data):
+                                    continue
+                            fh.seek(foff)
+                            fh.write(data)
+                            written += nn
+                        if aborted:
+                            break
+                    if aborted:
+                        break
+                    run_acc += r.clusters
+        except OSError as ex:
+            print(f"  !! 写失败 {e.name[:30]}: {ex}")
+        cov = 100 * written / max(1, e.size)
+        if written > 0:
+            extracted += 1
+            session.mark_done(e.mft_ref, dict(name=e.name, size=e.size,
+                                              cov=round(cov, 2),
+                                              groups=[gmap[k] for k in sorted(gmap)],
+                                              file=str(dest)))
+            print(f"  [{processed}/{total}] ✓ {e.name[:40]} 覆盖 {cov:.1f}%  "
+                  f"({time.time() - t0:.0f}s)")
+        else:
+            failed += 1
+            bind_report.append(dict(ref=e.mft_ref, name=e.name, status="提取失败",
+                                    E=sorted(e_eset)))
+        if aborted:
+            bind_report.append(dict(ref=e.mft_ref, name=e.name,
+                                    status="部分E无组", E=sorted(e_eset)))
+
+    session.save()
+    json.dump(bind_report, open(ROOT / "tools" / "out" / "bind_report.json", "w",
+                                encoding="utf-8"), ensure_ascii=False, indent=1)
+    print(f"\n== 结束: 提取 {extracted}  跳过(会话) {skipped}  无魔数 {no_magic}  "
+          f"无组/失败 {failed}  用时 {time.time() - t0:.0f}s ==")
+    print(f"[会话] {SESSION}")
+    print("[报告] tools/out/bind_report.json")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BaseException:
+        import traceback
+        print(traceback.format_exc(), file=sys.stderr)
+        (ROOT / "tools" / "out" / "extract_session_crash.txt").write_text(
+            traceback.format_exc(), encoding="utf-8")
+        sys.exit(2)

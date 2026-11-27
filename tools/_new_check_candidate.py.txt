@@ -1,0 +1,132 @@
+    def check_candidate(state, chunks5, slabs_list, chunks_of_slabs=None):
+        """候选组在边界状态处的延续检验（120 排列）。
+
+        mp4：行 0 拼装，NAL 链延续 >=6 步 + 覆盖半行 + POC 锯齿连续。
+        mkv：缓冲按 pending 动态扩展（跨界 Cluster 剩余可达 10MB+），
+             Timecode 跨界连续预检前置（廉价），通过者再做全量平铺终检。
+        返回通过的排列（col0..col3 的 slab 下标序列）或 None。"""
+        pending = state["pending"]
+        ls, codec = state["ls"], state["codec"]
+        last_poc = state.get("last_poc")
+        last_tc = state.get("last_tc")
+
+        for c in chunks5:
+            w = np.frombuffer(c, dtype="<u8")
+            if np.count_nonzero(w) < 0.3 * w.size:
+                return None
+
+        if codec == "mkv":
+            from stream_bind import mkv_chain, _vint
+            if pending >= 12 * MB:
+                return None
+            rows_needed = pending // MB + 6
+            # 预测版候选仅 ~5 个，无需 viable0 预检（物理块开头非元素边界会误杀）
+            for perm in permutations(range(5), 4):
+                colmap = {}
+                used = set()
+                for j, pi in enumerate(perm):
+                    colmap[j] = slabs_list[pi]
+                    used.add(slabs_list[pi])
+                for s in slabs_list:
+                    if s not in used:
+                        colmap[4] = s
+                parts = []
+                for rin in range(rows_needed):
+                    pcol = (4 - rin) % 5
+                    for j in range(4):
+                        parts.append(chunk_of(colmap[(pcol + 1 + j) % 5],
+                                              rin))
+                buf = b"".join(parts)
+                if pending >= len(buf):
+                    continue
+                steps, end, cl, nb = mkv_chain(buf, pending)
+                if steps < 12 or end < len(buf) // 2:
+                    continue
+                if last_tc is not None:
+                    tcs = []
+                    q = pending
+                    while q + 8 <= len(buf) and len(tcs) < 8:
+                        r = _vint(buf, q)
+                        if not r:
+                            break
+                        idv, ilen = r
+                        r2 = _vint(buf, q + ilen)
+                        if not r2:
+                            break
+                        szv, slen = r2
+                        q += ilen + slen
+                        if idv == 0x0F43B675:
+                            cend = min(q + szv, len(buf))
+                            ip = q
+                            while ip + 4 <= cend:
+                                r3 = _vint(buf, ip)
+                                if not r3:
+                                    break
+                                idv2, ilen2 = r3
+                                r4 = _vint(buf, ip + ilen2)
+                                if not r4:
+                                    break
+                                szv2, slen2 = r4
+                                ip2 = ip + ilen2 + slen2
+                                if idv2 == 0x67 and 2 <= szv2 <= 4:
+                                    tcs.append(int.from_bytes(
+                                        buf[ip2:ip2 + szv2], "big"))
+                                    break
+                                ip = ip2 + szv2
+                            q = cend
+                            continue
+                        if q + szv > len(buf):
+                            break
+                        q += szv
+                    # tc 是绝对毫秒值；候选缓冲可能只含 0-1 个簇边界，
+                    # 0 个时跳过 tc 终检（预测+密度+平铺已足够强）
+                    if len(tcs) >= 1:
+                        bad = False
+                        prev = last_tc
+                        for b in tcs:
+                            dd = b - prev          # 线性，无回绕
+                            if dd < 0 or dd > 30000:
+                                bad = True
+                                break
+                            prev = b
+                        if bad:
+                            continue
+                return perm
+            return None
+
+        buf0 = b"".join(chunks5)
+        MIN_COVER = len(buf0) // 2
+        for perm in permutations(range(5), 4):
+            buf = b"".join(chunks5[i] for i in perm)
+            start = pending
+            if start + ls + 2 > len(buf):
+                continue
+            steps, end, types = nal_chain(buf, start, ls, codec, len(buf))
+            if steps < 6 or end < MIN_COVER:
+                continue
+            if last_poc is not None and codec == "h265":
+                from stream_bind import hevc_slice_poc_lsb
+                pocs = []
+                q = start
+                while q + ls + 2 <= len(buf):
+                    L = int.from_bytes(buf[q:q + ls], "big")
+                    if L < 2 or q + ls + L > len(buf) or L > 16 * MB:
+                        break
+                    b0 = buf[q + ls]
+                    nt = (b0 >> 1) & 0x3F
+                    if nt <= 21:
+                        poc, _ = hevc_slice_poc_lsb(buf[q + ls:q + ls + L],
+                                                    nt, 8)
+                        if poc == "err":
+                            break
+                        if poc is not None:
+                            pocs.append(poc)
+                    q += ls + L
+                if len(pocs) < 3:
+                    continue
+                good = sum(1 for a, b in zip(pocs, pocs[1:])
+                           if min((b - a) % 256, 256 - (b - a) % 256) <= 16)
+                if good < len(pocs) - 1:
+                    continue
+            return perm
+        return None

@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Storage Spaces 数据分块结构图</title>
+<style>
+:root{--bg:#0b0e14;--card:#141a24;--border:#2a3040;--text:#ccd5e0;--dim:#7a8699;--faint:#4a5468;
+--blue:#58a6ff;--green:#3fb950;--orange:#f0923e;--red:#f8514e;--purple:#b48cff;--yellow:#e2b340;--cyan:#56d4dd;
+--mono:'Cascadia Code','Fira Code',Consolas,monospace;--sans:'Segoe UI',system-ui,sans-serif}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;padding:30px 16px 80px}
+.container{max-width:1200px;margin:0 auto}
+h1{text-align:center;font-size:22px;color:var(--blue);margin-bottom:4px}
+.sub{text-align:center;color:var(--dim);font-size:12px;margin-bottom:30px}
+.sec{margin-bottom:0}
+.sec-title{text-align:center;font-size:15px;font-weight:bold;margin-bottom:16px;padding:8px;border-radius:8px}
+.sec-title.s1{color:var(--green);background:rgba(63,185,80,.08)}
+.sec-title.s2{color:var(--blue);background:rgba(88,166,255,.08)}
+.sec-title.s3{color:var(--purple);background:rgba(180,140,255,.08)}
+.sec-title.s4{color:var(--orange);background:rgba(240,146,62,.08)}
+.sec-title.s5{color:var(--red);background:rgba(248,81,73,.08)}
+
+/* 箭头 */
+.arrow{display:flex;justify-content:center;align-items:center;gap:10px;padding:10px 0}
+.arrow .stem{width:2px;height:28px;background:var(--faint);position:relative}
+.arrow .stem::after{content:'';position:absolute;bottom:-1px;left:-4px;border:5px solid transparent;border-top-color:var(--dim)}
+.arrow .lbl{font-family:var(--mono);font-size:12px;color:var(--yellow);background:#141a24;border:1px solid var(--border);border-radius:6px;padding:3px 12px;white-space:nowrap}
+.arrow .stem.up-dir{background:linear-gradient(to top,var(--faint),var(--dim))}
+.arrow .stem.up-dir::after{bottom:auto;top:-1px;border-top-color:transparent;border-bottom-color:var(--dim)}
+.arrow .up-lbl{color:var(--cyan)}
+.arrow .both{display:flex;flex-direction:column;gap:2px;align-items:center}
+.arrow .both .stem{height:18px}
+.arrow .both .lbl{font-size:11px;padding:2px 10px}
+
+/* 块 */
+.chunk-row{display:flex;gap:4px;justify-content:center;flex-wrap:wrap}
+.chunk{
+  border-radius:8px;padding:10px 14px;font-family:var(--mono);font-size:12px;
+  border:1px solid;position:relative;min-width:100px;text-align:center;
+  transition:transform .2s, box-shadow .2s;cursor:default;
+}
+.chunk:hover{transform:translateY(-3px);box-shadow:0 4px 12px rgba(0,0,0,.4);z-index:2}
+.chunk .c-label{font-size:10px;opacity:.7;margin-bottom:2px}
+.chunk .c-value{font-size:13px;font-weight:bold}
+.chunk .c-sub{font-size:10px;opacity:.6;margin-top:2px}
+.chunk .c-offset{font-size:10px;margin-top:4px;font-family:var(--mono)}
+
+/* 颜色 */
+.ck-file{background:#0f2a18;border-color:#1a4a2a;color:var(--green)}
+.ck-file:hover{box-shadow:0 4px 12px rgba(63,185,80,.3)}
+.ck-lcn{background:#0f1a2a;border-color:#1a3a5c;color:var(--blue)}
+.ck-lcn:hover{box-shadow:0 4px 12px rgba(88,166,255,.3)}
+.ck-vblock{background:#1a0f2a;border-color:#3a2a5c;color:var(--purple)}
+.ck-vblock:hover{box-shadow:0 4px 12px rgba(180,140,255,.3)}
+.ck-group{background:#2a1a0e;border-color:#5c3a1a;color:var(--orange)}
+.ck-group:hover{box-shadow:0 4px 12px rgba(240,146,62,.3)}
+.ck-data{background:#122a42;border-color:#2d5a8e;color:#79b8ff}
+.ck-data:hover{box-shadow:0 4px 12px rgba(88,166,255,.3)}
+.ck-parity{background:#2a1a0e;border-color:#8a5a2e;color:var(--orange)}
+.ck-parity:hover{box-shadow:0 4px 12px rgba(240,146,62,.3)}
+.ck-disk{background:#1a0f0f;border-color:#5c1a1a;color:var(--red)}
+.ck-disk:hover{box-shadow:0 4px 12px rgba(248,81,73,.3)}
+.ck-mapped{background:#0f2a18;border-color:#1a4a2a;color:var(--green)}
+.ck-freed{background:#2a1a0e;border-color:#5c3a1a;color:var(--orange);border-style:dashed}
+.ck-lost{background:#1a0f0f;border-color:#5c1a1a;color:var(--red);opacity:.5}
+
+/* 条带网格 */
+.stripe-grid{display:flex;gap:2px;justify-content:center;margin:0 auto;max-width:700px}
+.stripe-grid .cell{
+  flex:1;max-width:110px;padding:8px 4px;border-radius:6px;text-align:center;
+  font-family:var(--mono);font-size:11px;border:1px solid;
+  display:flex;flex-direction:column;gap:2px;justify-content:center;
+}
+.stripe-grid .cell .tag{font-size:9px;opacity:.7}
+.stripe-grid .cell .val{font-size:11px;font-weight:bold}
+.sgc-d{background:#122a42;border-color:#2d5a8e;color:#79b8ff}.sgc-d .tag{color:#5a8ab8}
+.sgc-p{background:#2a1a0e;border-color:#8a5a2e;color:var(--orange)}.sgc-p .tag{color:#b87a40}
+.sgc-e{background:transparent;border-color:transparent;color:transparent}
+
+/* 盘列 */
+.disk-cols{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.disk-col{
+  border-radius:8px;padding:10px;font-family:var(--mono);font-size:11px;
+  border:1px solid;text-align:center;min-width:130px;position:relative;
+}
+.disk-col .d-name{font-size:13px;font-weight:bold;margin-bottom:2px}
+.disk-col .d-role{font-size:10px;padding:1px 6px;border-radius:3px;display:inline-block;margin:2px 0}
+.disk-col .d-off{font-size:10px;margin-top:4px;color:var(--yellow)}
+.disk-col .d-slab{font-size:10px;margin-top:2px;opacity:.7}
+
+/* 高亮标注 */
+.callout{
+  display:inline-block;background:rgba(226,179,64,.1);border:1px solid rgba(226,179,64,.3);
+  color:var(--yellow);font-family:var(--mono);font-size:11px;
+  padding:3px 10px;border-radius:4px;margin:2px;
+}
+.callout.blue{background:rgba(88,166,255,.1);border-color:rgba(88,166,255,.3);color:var(--blue)}
+.callout.red{background:rgba(248,81,73,.1);border-color:rgba(248,81,73,.3);color:var(--red)}
+
+/* 分栏 */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:20px;max-width:900px;margin:0 auto}
+.split .col{border-radius:10px;padding:14px}
+.split .col.read{background:rgba(63,185,80,.05);border:1px solid rgba(63,185,80,.15)}
+.split .col.wri{background:rgba(240,146,62,.05);border:1px solid rgba(240,146,62,.15)}
+.split .col .col-t{font-size:13px;font-weight:bold;margin-bottom:10px;text-align:center}
+.split .col.read .col-t{color:var(--green)}
+.split .col.wri .col-t{color:var(--orange)}
+
+/* 注释框 */
+.note{max-width:700px;margin:12px auto;padding:10px 16px;background:#141a24;border-radius:8px;border:1px solid var(--border);font-size:12px;color:var(--dim);line-height:1.7}
+.note b{color:var(--yellow)}
+.note .g{color:var(--green)}.note .r{color:var(--red)}.note .o{color:var(--orange)}
+
+.footer{text-align:center;color:var(--faint);font-size:11px;font-family:var(--mono);margin-top:40px}
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>数据分块结构图</h1>
+<div class="sub">Storage Spaces · 5 列 Rotated Parity · 1MB 簇 · 256KB 条带单元 · 8 盘池实测标定</div>
+
+<!-- ==================== 第 1 层：文件字节 → 簇 ==================== -->
+<div class="sec">
+<div class="sec-title s1">① 文件字节 → 簇（1MB）</div>
+<div class="chunk-row">
+  <div class="chunk ck-file"><div class="c-label">簇 #0 (LCN 160,733)</div><div class="c-value">字节 0 .. 1MB</div><div class="c-sub">JPEG Exif + 数据</div><div class="c-offset">组 11760 · 行 1019</div></div>
+  <div class="chunk ck-file"><div class="c-label">簇 #1 (LCN 160,734)</div><div class="c-value">1MB .. 2MB</div><div class="c-offset">组 11760 · 行 1020</div></div>
+  <div class="chunk ck-file"><div class="c-label">簇 #2 (LCN 160,735)</div><div class="c-value">2MB .. 3MB</div><div class="c-offset">组 11760 · 行 1021</div></div>
+  <div class="chunk ck-file"><div class="c-label">簇 #3 (LCN 160,736)</div><div class="c-value">3MB .. 4MB</div><div class="c-offset">组 11760 · 行 1022</div></div>
+  <div class="chunk ck-file"><div class="c-label">簇 #4 (LCN 160,737)</div><div class="c-value">4MB .. 5MB</div><div class="c-offset">组 11760 · 行 1023</div></div>
+  <div class="chunk ck-file" style="opacity:.5"><div class="c-label">... 后续组</div><div class="c-value">5MB ..</div></div>
+</div>
+<div class="note" style="text-align:center">
+  <b>1MB 簇 = 1 条带行</b>（boot[0x0D]=0xF5 → 2^11×512B）<br>
+  每个簇在条带层被分成 <span class="o">4 个 256KB 数据块</span> 分布到 4 个不同盘 + <span class="o">1 个校验块</span>
+</div>
+</div>
+
+<!-- 箭头 -->
+<div class="arrow">
+  <div class="stem"></div>
+  <div class="lbl">1 簇 (1MB) → 4×256KB 数据块（分到 4 列）+ 1×256KB 校验块</div>
+  <div class="stem"></div>
+</div>
+
+<!-- ==================== 第 2 层：单簇 → 条带行 ==================== -->
+<div class="sec">
+<div class="sec-title s2">② 单簇拆分 → 条带行（以簇 #0 为例）</div>
+<div class="stripe-grid">
+  <div class="cell sgc-p"><div class="tag">seq0 · 校验</div><div class="val">P = ⊕</div></div>
+  <div class="cell sgc-d"><div class="tag">seq1 · 数据位0</div><div class="val">字节 0-256KB</div></div>
+  <div class="cell sgc-d"><div class="tag">seq2 · 数据位1</div><div class="val">256-512KB</div></div>
+  <div class="cell sgc-d"><div class="tag">seq3 · 数据位2</div><div class="val">512-768KB</div></div>
+  <div class="cell sgc-d"><div class="tag">seq4 · 数据位3</div><div class="val">768KB-1MB</div></div>
+</div>
+<div style="text-align:center;margin:10px 0;color:var(--dim);font-size:12px">
+  ↓ 每个数据块写入到<b>不同盘</b>的 slab 中的<b>同一行偏移</b><br>
+  <span class="callout">校验列旋转: pcol(行1019) = (4-1019)%5 = seq0</span>
+  <span class="callout blue">数据列序: seq1 → seq2 → seq3 → seq4 (循环)</span>
+</div>
+<div class="split">
+  <div class="col read">
+    <div class="col-t">📖 恢复读取</div>
+    <div style="font-size:12px;line-height:1.8;color:var(--dim)">
+      已知 LCN → 组 E + 行 r<br>
+      查 type4 → 每列的 (盘, 物理块)<br>
+      按数据列序读 4 块 → 拼合 1MB<br>
+      校验列跳过（或用于重建丢失列）
+    </div>
+  </div>
+  <div class="col wri">
+    <div class="col-t">✏️ 正常写入</div>
+    <div style="font-size:12px;line-height:1.8;color:var(--dim)">
+      NTFS 写 1MB → SpacePort 拆为 4×256KB<br>
+      加上校验 = 5×256KB 写入 5 个盘<br>
+      每列按需分配 → 追加 type4 记录<br>
+      同一簇的 5 块在 5 盘的<b>同一行偏移</b>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- 箭头 -->
+<div class="arrow">
+  <div class="stem"></div>
+  <div class="lbl">type4 记录: seq → (盘ID, 物理块号) → 设备偏移 = pstart + (phys+2)×256MB + row×256KB</div>
+  <div class="stem"></div>
+</div>
+
+<!-- ==================== 第 3 层：组 → 物理盘 slab ==================== -->
+<div class="sec">
+<div class="sec-title s3">③ 组 → 5 盘 slab 映射（type4 实际值）</div>
+<div class="disk-cols">
+  <div class="disk-col" style="border-color:#8a5a2e;background:#2a1a0e">
+    <div class="d-name">盘 192 → PD9</div>
+    <div class="d-role" style="background:rgba(240,146,62,.2);color:var(--orange)">seq0 = 校验列</div>
+    <div class="d-slab">物理块 556</div>
+    <div class="d-off">slab 起始 = 0x8100000<br>+ 558×0x10000000<br>= <b style="color:var(--yellow)">0x933F000000</b><br>行 1019 → +1019×0x40000<br>= <b style="color:var(--cyan)">0x93428FC000</b></div>
+  </div>
+  <div class="disk-col" style="border-color:#2d5a8e;background:#122a42">
+    <div class="d-name">盘 2 → PD2</div>
+    <div class="d-role" style="background:rgba(88,166,255,.2);color:var(--blue)">seq1 = 数据位0</div>
+    <div class="d-slab">物理块 545</div>
+    <div class="d-off">slab 起始 = 0x8100000<br>+ 547×0x10000000<br>= <b style="color:var(--yellow)">0x8AF000000</b><br>行 1019 → +1019×0x40000<br>= <b style="color:var(--cyan)">0x8B028FC000</b></div>
+  </div>
+  <div class="disk-col" style="border-color:#2d5a8e;background:#122a42">
+    <div class="d-name">盘 193 → PD5</div>
+    <div class="d-role" style="background:rgba(88,166,255,.2);color:var(--blue)">seq2 = 数据位1</div>
+    <div class="d-slab">物理块 330</div>
+    <div class="d-off">slab 起始 = 0x8100000<br>+ 332×0x10000000<br>= <b style="color:var(--yellow)">0x533000000</b><br>行 1019 → +1019×0x40000<br>= <b style="color:var(--cyan)">0x53428FC000</b></div>
+  </div>
+  <div class="disk-col" style="border-color:#2d5a8e;background:#122a42">
+    <div class="d-name">盘 194 → PD3</div>
+    <div class="d-role" style="background:rgba(88,166,255,.2);color:var(--blue)">seq3 = 数据位2</div>
+    <div class="d-slab">物理块 367</div>
+    <div class="d-off">slab 起始 = 0x8100000<br>+ 371×0x10000000<br>= <b style="color:var(--yellow)">0x5BC000000</b><br>行 1019 → +1019×0x40000<br>= <b style="color:var(--cyan)">0x5BD28FC000</b></div>
+  </div>
+  <div class="disk-col" style="border-color:#2d5a8e;background:#122a42">
+    <div class="d-name">盘 127 → PD7</div>
+    <div class="d-role" style="background:rgba(88,166,255,.2);color:var(--blue)">seq4 = 数据位3</div>
+    <div class="d-slab">物理块 688</div>
+    <div class="d-off">slab 起始 = 0x8100000<br>+ 690×0x10000000<br>= <b style="color:var(--yellow)">0x8B4000000</b><br>行 1019 → +1019×0x40000<br>= <b style="color:var(--cyan)">0x8B528FC000</b></div>
+  </div>
+</div>
+<div class="note" style="text-align:center">
+  5 个 slab 在 <b>5 块不同的物理盘</b>上，行 1019 的偏移在各盘内<b>相同</b>（1019×256KB）<br>
+  XOR-0: ⊕(5 盘的行 1019 块) = 0
+</div>
+</div>
+
+<!-- 箭头 -->
+<div class="arrow">
+  <div class="stem"></div>
+  <div class="lbl">整组 1024 行 × 5 列 = 5 盘 × 256MB slab（每个 slab 覆盖该组的全部行）</div>
+  <div class="stem"></div>
+</div>
+
+<!-- ==================== 第 4 层：组在物理盘的 slab 布局 ==================== -->
+<div class="sec">
+<div class="sec-title s4">④ slab 在物理盘上的布局（组 11760 举例）</div>
+<div class="disk-cols" style="flex-direction:column;align-items:center">
+  <!-- 盘 192 -->
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px;width:100%;max-width:800px">
+    <div style="flex:0 0 140px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--red)">盘192 PD9<br><span style="color:var(--dim);font-size:10px">物理块 556</span></div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:36px;background:#1a1e2a;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--faint)">F: 数据...</div>
+      <div style="flex:0 0 10%;height:36px;background:#2a1a0e;border:1px solid #8a5a2e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--orange)">slab<br>P列</div>
+      <div style="flex:2;height:36px;background:#1a1e2a;border-radius:4px"></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px;width:100%;max-width:800px">
+    <div style="flex:0 0 140px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--blue)">盘2 PD2<br><span style="color:var(--dim);font-size:10px">物理块 545</span></div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:36px;background:#1a1e2a;border-radius:4px"></div>
+      <div style="flex:0 0 10%;height:36px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--blue)">slab<br>D0列</div>
+      <div style="flex:2;height:36px;background:#1a1e2a;border-radius:4px"></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px;width:100%;max-width:800px">
+    <div style="flex:0 0 140px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--blue)">盘193 PD5<br><span style="color:var(--dim);font-size:10px">物理块 330</span></div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:36px;background:#1a1e2a;border-radius:4px"></div>
+      <div style="flex:0 0 10%;height:36px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--blue)">slab<br>D1列</div>
+      <div style="flex:2;height:36px;background:#1a1e2a;border-radius:4px"></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px;width:100%;max-width:800px">
+    <div style="flex:0 0 140px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--blue)">盘194 PD3<br><span style="color:var(--dim);font-size:10px">物理块 367</span></div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:36px;background:#1a1e2a;border-radius:4px"></div>
+      <div style="flex:0 0 10%;height:36px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--blue)">slab<br>D2列</div>
+      <div style="flex:2;height:36px;background:#1a1e2a;border-radius:4px"></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:6px;width:100%;max-width:800px">
+    <div style="flex:0 0 140px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--blue)">盘127 PD7<br><span style="color:var(--dim);font-size:10px">物理块 688</span></div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:36px;background:#1a1e2a;border-radius:4px"></div>
+      <div style="flex:0 0 10%;height:36px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--blue)">slab<br>D3列</div>
+      <div style="flex:2;height:36px;background:#1a1e2a;border-radius:4px"></div>
+    </div>
+  </div>
+</div>
+<div class="note" style="text-align:center">
+  每个 slab = 256MB，承载该组 1024 行 × 256KB 的数据<br>
+  slab 起始 = pstart + (phys+2) × 256MB &nbsp;&nbsp; slab 结束 = 起始 + 256MB<br>
+  <b>不同组的 slab 在同一盘上的物理位置不连续</b>（由分配器决定）
+</div>
+</div>
+
+<!-- 箭头 -->
+<div class="arrow">
+  <div class="stem"></div>
+  <div class="lbl">文件跨多个组 → 每个组独立定位 → 按 LCN 顺序拼接</div>
+  <div class="stem"></div>
+</div>
+
+<!-- ==================== 第 5 层：大文件跨组 ==================== -->
+<div class="sec">
+<div class="sec-title s5">⑤ 大文件跨多组（4GB MKV = 4 组）</div>
+<div style="max-width:800px;margin:0 auto">
+  <!-- 组 1 -->
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+    <div style="flex:0 0 120px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--orange)">组 A (E=x)</div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:0 0 4%;height:32px;background:#1a1e2a;border-radius:4px"></div>
+      <div style="flex:0 0 24%;height:32px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--blue)">文件 0-256MB</div>
+      <div style="flex:1;height:32px;background:transparent"></div>
+    </div>
+  </div>
+  <!-- 组 2 -->
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+    <div style="flex:0 0 120px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--orange)">组 B (E=x+4)</div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:32px;background:transparent"></div>
+      <div style="flex:0 0 24%;height:32px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--blue)">文件 256-512MB</div>
+      <div style="flex:1;height:32px;background:transparent"></div>
+    </div>
+  </div>
+  <!-- 组 3 -->
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+    <div style="flex:0 0 120px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--orange)">组 C (E=x+8)</div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:32px;background:transparent"></div>
+      <div style="flex:0 0 24%;height:32px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--blue)">文件 512-768MB</div>
+      <div style="flex:1;height:32px;background:transparent"></div>
+    </div>
+  </div>
+  <!-- 组 4 -->
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+    <div style="flex:0 0 120px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--orange)">组 D (E=x+12)</div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div style="flex:1;height:32px;background:transparent"></div>
+      <div style="flex:0 0 24%;height:32px;background:#122a42;border:1px solid #2d5a8e;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--blue)">文件 768MB-1GB</div>
+      <div style="flex:1;height:32px;background:transparent"></div>
+    </div>
+  </div>
+  <!-- 箭头标注 -->
+  <div style="text-align:center;margin:8px 0;color:var(--dim);font-size:11px;font-family:var(--mono)">
+    ← 每个组由 XOR-0 独立定位 5 列 slab →<br>
+    组间拼接 → 完整文件
+  </div>
+</div>
+<div class="note" style="text-align:center">
+  <b>跨组文件恢复流程：</b><br>
+  1. MFT runs → LCN 列表 → 各组 E 值<br>
+  2. 每组独立：XOR-0 搜索 → 定位 5 列 slab → 读该组内文件的行数据<br>
+  3. 按文件内簇序拼接各组数据 → 完整文件<br><br>
+  <span class="g">✓ 组定位结果可复用给同组内的其他文件</span><br>
+  <span class="r">✗ 某组有 ≥2 列被复用覆盖 → 该组数据不完整（XOR-0 不成立）</span>
+</div>
+</div>
+
+<!-- ==================== 第 6 层：已解分配 slab 的定位 ==================== -->
+<div class="sec">
+<div class="sec-title s3">⑥ 已解分配 slab 的定位（无映射 → XOR-0 聚类）</div>
+<div style="max-width:800px;margin:0 auto">
+  <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+    <div style="flex:0 0 120px;text-align:right;font-family:var(--mono);font-size:11px;color:var(--cyan)">空闲 slab 行 r</div>
+    <div style="flex:1;display:flex;gap:2px">
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘1</div><div class="c-value">X₁</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘2</div><div class="c-value">X₂</div></div>
+      <div class="chunk ck-lost" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘127</div><div class="c-value">❌ 覆盖</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘191</div><div class="c-value">X₄</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘192</div><div class="c-value">X₅</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘193</div><div class="c-value">X₆</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘194</div><div class="c-value">X₇</div></div>
+      <div class="chunk ck-freed" style="flex:1;min-width:0;padding:8px 4px"><div class="c-label">盘195</div><div class="c-value">X₈</div></div>
+    </div>
+  </div>
+  <div class="note" style="text-align:center;margin-top:8px">
+    <b>X₁ ⊕ X₄ ⊕ X₅ ⊕ X₆ ⊕ X₇ = 0</b> → 盘{1,191,192,193,194} 的 5 个空闲 slab 属于同一个已解分配组<br>
+    从 8 盘 × ~400 空闲 slab = ~3228 候选中，找到所有 XOR-0 的 5-subset（5 盘互异）<br>
+    每个 5-subset = 一个已解分配组的 5 列 slab → 组内全部数据可恢复<br><br>
+    <span class="o">搜索方法：meet-in-the-middle（pair-XOR 哈希表 + 第 5 列 lookup）</span><br>
+    NumPy 向量化：读每候选 8B → O(n²) pair-XOR → 排序 + searchsorted → O(n log n)
+  </div>
+</div>
+</div>
+
+<!-- ==================== 第 7 层：完整映射链（横向总结） ==================== -->
+<div class="sec" style="margin-top:40px">
+<div class="sec-title s1">⑦ 完整映射链总结</div>
+<div style="max-width:900px;margin:0 auto">
+  <table style="width:100%;border-collapse:collapse;font-size:12px;font-family:var(--mono)">
+    <tr><th style="padding:8px 12px;text-align:left;color:var(--dim);border-bottom:1px solid var(--border)">映射步骤</th><th style="padding:8px 12px;text-align:left;color:var(--dim);border-bottom:1px solid var(--border)">公式 / 方法</th><th style="padding:8px 12px;text-align:left;color:var(--dim);border-bottom:1px solid var(--border)">来源</th></tr>
+    <tr><td style="padding:6px 12px;color:var(--green)">文件字节偏移</td><td style="padding:6px 12px;color:var(--cyan)">cluster_idx × 1MB + chunk_idx × 256KB</td><td style="padding:6px 12px;color:var(--dim)">MFT $DATA</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--blue)">卷 LCN</td><td style="padding:6px 12px;color:var(--cyan)">MFT runs 解码 → (LCN, clusters)</td><td style="padding:6px 12px;color:var(--dim)">MFT $DATA</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--purple)">组 E</td><td style="padding:6px 12px;color:var(--cyan)">11128 + 4 × ((LCN-1) // 1024)</td><td style="padding:6px 12px;color:var(--dim)">几何计算</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--orange)">组内行</td><td style="padding:6px 12px;color:var(--cyan)">(LCN-1) % 1024</td><td style="padding:6px 12px;color:var(--dim)">几何计算</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--orange)">数据列序</td><td style="padding:6px 12px;color:var(--cyan)">[(pcol+1)%5, (pcol+2)%5, ...]</td><td style="padding:6px 12px;color:var(--dim)">type4 seq + 旋转公式</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--red)">物理 (盘, 块)</td><td style="padding:6px 12px;color:var(--cyan)">type4[组E][seq] → (disk, phys)</td><td style="padding:6px 12px;color:var(--dim)">SDBB type4 记录</td></tr>
+    <tr><td style="padding:6px 12px;color:var(--red)">设备偏移</td><td style="padding:6px 12px;color:var(--cyan)">pstart + (phys+2)×256MB + row×256KB</td><td style="padding:6px 12px;color:var(--dim)">实测标定 ✓</td></tr>
+  </table>
+</div>
+</div>
+
+<div class="footer">Storage Space Files Recover · 基于 5 列 Rotated Parity 池 "Resoures" 实测 · 2026-11-15</div>
+</div>
+</body>
+</html>
