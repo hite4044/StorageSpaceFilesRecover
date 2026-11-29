@@ -15,6 +15,8 @@ I strongly recommend use AI to use this project, because this project has **NO D
 
 This project is in a mess now, if you want to make changes, I'm surely supported.
 
+Here are some Chinese task info about the project's improvement in [docs](docs).
+
 ## SYSTEM STRUCTURE (5 columns' Parity)
 
 - Files: null
