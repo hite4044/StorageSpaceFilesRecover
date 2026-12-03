@@ -6,6 +6,29 @@ Hello, I'm hite404.
 A few days ago, I accidently deleted my files which are storage in a Parity Windows Storage Pool.
 So I use AI to write code recover it, most of the algorithm is thinking by myself.
 
+## About Recover
+
+Most recoveries algorithm are based on file content.
+
+**A group of data (1GiB) only can be recovered when at least one file in this group can be `indentified` and `analyzed`.**
+
+More file type is not implemented now.
+
+Only support `5 column`'s `Parity` Storage Space now.
+
+### Files can be `indentified`
+
+- mkv (Matroska Container)
+- mp4 (MPEG-4)
+- jpg
+- dng (Camera RAW Image)
+- par2 (Parchive 2 File)
+
+### Files can be `analyzed`
+
+- mkv (Matroska Container)
+- mp4 (MPEG-4)
+
 This respository helped me & AI: \
 [KimVegetable/StorageSpaceReconstructor](https://github.com/KimVegetable/StorageSpaceReconstructor)
 
@@ -17,7 +40,7 @@ This project is in a mess now, if you want to make changes, I'm surely supported
 
 Here are some Chinese task info about the project's improvement in [docs](docs).
 
-## SYSTEM STRUCTURE (5 columns' Parity)
+## Storage System Structure (5 columns' Parity)
 
 - Files: null
 - NTFS + Partition: Each file stored in some NTFS Cluster.
@@ -35,7 +58,7 @@ offset.
 
 ### Virtual Disk
 
-`1 MiB block is splited into 4 blocks(256KiB)`. Four block is one line, based on its position in the group, it gets a
+`1 MiB block is splited into 4 blocks(256KiB)`. Four block is one line,  on its position in the group, it gets a
 line number(0-1023).
 
 Four block would be `XOR` to get a new `verification block(256KiB)`.
